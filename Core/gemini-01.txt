@@ -1,0 +1,57 @@
+﻿Este es un análisis detallado del proceso de arranque y ejecución para un microcontrolador STM32F446RE basado en los archivos proporcionados.
+________________
+1. Análisis de los Archivos
+startup_stm32f446retx.s (Ensamblador)
+Es el primer código que ejecuta el procesador al salir del estado de Reset. Sus funciones principales son:
+* Tabla de Vectores (g_pfnVectors): Define las direcciones iniciales de la pila (Stack Pointer) y de todos los manejadores de interrupciones. El primer valor es _estack y el segundo es la dirección de Reset_Handler.
+* Reset_Handler:
+   1. Configura el Stack Pointer (SP).
+   2. Llama a SystemInit (configuración básica de registros de bajo nivel).
+   3. Copiado de la sección .data: Copia las variables globales inicializadas desde la Flash (donde residen permanentemente) a la RAM (donde se pueden modificar).
+   4. Limpieza de la sección .bss: Pone a cero todas las variables globales no inicializadas en la RAM.
+   5. Llama a __libc_init_array para constructores de C++.
+   6. Salta a la función main.
+main.c (C)
+Contiene la lógica de la aplicación:
+* HAL_Init(): Inicializa la biblioteca HAL, la memoria Flash y configura el SysTick para generar una interrupción cada 1 ms (basado inicialmente en el oscilador interno HSI).
+* SystemClock_Config(): Es la función crítica que reconfigura los relojes del sistema para alcanzar la velocidad de operación deseada mediante el PLL.
+* Loop principal: Una vez configurado todo, entra en un while(1) que conmuta un LED (LD2) cada 500 ms usando HAL_Delay.
+stm32f4xx_it.c (C)
+Contiene los manejadores de interrupciones (ISR). El más relevante aquí es:
+* SysTick_Handler: Esta función se ejecuta periódicamente (cada 1 ms). Llama a HAL_IncTick(), que incrementa un contador global utilizado por HAL_Delay() para medir el tiempo.
+________________
+2. Evolución de las Frecuencias (Clock Tree)
+A continuación se detalla cómo cambian las frecuencias de SystemCoreClock (reloj del CPU) y SysTick (reloj del temporizador del sistema) durante el arranque:
+Fase 1: Al salir de Reset (en Reset_Handler)
+Por defecto, los STM32 inician usando el oscilador interno HSI para garantizar un arranque seguro.
+* Fuente: HSI (High Speed Internal).
+* SystemCoreClock: 16 MHz.
+* SysTick: Aún no está configurado (frecuencia efectiva 0 Hz hasta HAL_Init).
+Fase 2: Tras ejecutar HAL_Init()
+La HAL configura el SysTick basándose en el reloj actual (16 MHz).
+* SystemCoreClock: 16 MHz.
+* SysTick: Se configura para disparar cada 1 ms. Su frecuencia de conteo es de 16 kHz (si se considera el intervalo de interrupción).
+Fase 3: Tras ejecutar SystemClock_Config()
+Aquí el código cambia radicalmente la velocidad usando el PLL. Analizando los parámetros en el código:
+* Entrada (HSI): 16 MHz
+* Divisor M: 16 $\rightarrow$ ($16 / 16 = 1$ MHz)
+* Multiplicador N: 336 $\rightarrow$ ($1 \times 336 = 336$ MHz)
+* Divisor P: 4 $\rightarrow$ ($336 / 4 = 84$ MHz)
+Por lo tanto, al final de esta función y durante el while(1):
+* SystemCoreClock: 84 MHz.
+* SysTick: El código de la HAL recalibra el temporizador para que, a pesar de que el CPU ahora corre a 84 MHz, la interrupción siga ocurriendo exactamente cada 1 ms (frecuencia de interrupción de 1 kHz).
+________________
+Resumen de Evolución
+Momento
+	SystemCoreClock
+	SysTick (Interrupción)
+	Reset
+	16 MHz (HSI)
+	Desactivado
+	Después de HAL_Init
+	16 MHz
+	1 kHz (1 ms)
+	En el while(1)
+	84 MHz (PLL)
+	1 kHz (1 ms)
+	¿Deseas que te ayude a calcular los valores de los registros para cambiar la frecuencia a otro valor específico, como los 180 MHz máximos de este chip?
